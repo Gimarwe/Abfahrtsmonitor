@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Abfahrtsmonitor Zehlendorf</title>
+
+<style>
+
+html,body{
+    margin:0;
+    padding:0;
+    background:#000;
+    color:#fff;
+    font-family:Arial,sans-serif;
+}
+
+.header{
+    padding:12px;
+    text-align:center;
+    border-bottom:2px solid #222;
+}
+
+.clock{
+    font-size:40px;
+    font-weight:bold;
+}
+
+.subtitle{
+    font-size:11px;
+    color:#888;
+    margin-top:4px;
+}
+
+.departure{
+    display:flex;
+    align-items:center;
+    padding:10px 8px;
+    border-bottom:1px solid #1a1a1a;
+}
+
+.line{
+    width:58px;
+    height:32px;
+    border-radius:6px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-weight:bold;
+    font-size:15px;
+    flex-shrink:0;
+}
+
+.sbahn{
+    background:#008A3B;
+    color:white;
+}
+
+.bus{
+    background:#C00000;
+    color:white;
+}
+
+.info{
+    flex:1;
+    margin-left:10px;
+    overflow:hidden;
+}
+
+.destination{
+    font-size:15px;
+    font-weight:bold;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+.stop{
+    color:#999;
+    font-size:11px;
+    margin-top:2px;
+}
+
+.delay{
+    color:#FFD700;
+    font-size:11px;
+    margin-top:2px;
+}
+
+.warning{
+    color:#FFD700;
+    font-size:10px;
+    margin-top:2px;
+}
+
+.time{
+    width:60px;
+    text-align:right;
+    color:#00FF88;
+    font-size:28px;
+    font-weight:bold;
+}
+
+.error{
+    color:#ff5050;
+    padding:20px;
+    text-align:center;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="header">
+    <div id="clock" class="clock"></div>
+
+    <div class="subtitle">
+        Schönower Park · Machnower Str./Berlepschstr. · S Zehlendorf
+    </div>
+</div>
+
+<div id="departures"></div>
+
+<script>
+
+const STOPS = [
+
+    {
+        id:"900049205",
+        name:"Schönower Park"
+    },
+
+    {
+        id:"900049251",
+        name:"Machnower Str./Berlepschstr."
+    },
+
+    {
+        id:"900049201",
+        name:"S Zehlendorf"
+    }
+
+];
+
+function updateClock(){
+
+    var now = new Date();
+
+    document.getElementById("clock").innerHTML =
+        now.toLocaleTimeString(
+            "de-DE",
+            {
+                hour:"2-digit",
+                minute:"2-digit"
+            }
+        );
+}
+
+async function loadDepartures(){
+
+    try {
+
+        var departures = [];
+
+        for(var i=0;i<STOPS.length;i++){
+
+            var stop = STOPS[i];
+
+            var url =
+                "https://v6.vbb.transport.rest/stops/"
+                + stop.id +
+                "/departures?results=12";
+
+            var response = await fetch(url);
+
+            var text = await response.text();
+
+            var data = JSON.parse(text);
+
+            if(!data.departures){
+                continue;
+            }
+
+            data.departures.forEach(function(dep){
+
+                var warning = "";
+
+                if(dep.remarks){
+
+                    dep.remarks.forEach(function(r){
+
+                        if(r.type === "warning"){
+
+                            warning =
+                                r.summary
+                                ? r.summary
+                                : "Störung";
+                        }
+
+                    });
+
+                }
+
+                departures.push({
+
+                    stop: stop.name,
+
+                    line:
+                        dep.line &&
+                        dep.line.name
+                        ? dep.line.name
+                        : "",
+
+                    product:
+                        dep.line &&
+                        dep.line.product
+                        ? dep.line.product
+                        : "",
+
+                    destination:
+                        dep.direction
+                        ? dep.direction
+                        : "",
+
+                    when:
+                        dep.when
+                        ? new Date(dep.when)
+                        : new Date(),
+
+                    delay:
+                        dep.delay
+                        ? dep.delay
+                        : 0,
+
+                    warning:
+                        warning
+                });
+
+            });
+
+        }
+
+        departures.sort(function(a,b){
+
+            return a.when - b.when;
+
+        });
+
+        renderDepartures(
+            departures.slice(0,10)
+        );
+
+    }
+
+    catch(error){
+
+        document.getElementById("departures").innerHTML =
+            '<div class="error">' +
+            error +
+            '</div>';
+    }
+
+}
+
+function renderDepartures(items){
+
+    var html = "";
+
+    for(var i=0;i<items.length;i++){
+
+        var dep = items[i];
+
+        var minutes =
+            Math.round(
+                (dep.when - new Date()) / 60000
+            );
+
+        if(minutes < 0){
+            minutes = 0;
+        }
+
+        var timeText =
+            minutes === 0
+            ? "sofort"
+            : minutes + "m";
+
+        var css =
+            dep.product === "suburban"
+            ? "sbahn"
+            : "bus";
+
+        var delayText = "";
+
+        if(dep.delay > 0){
+
+            delayText =
+                "+" +
+                Math.round(
+                    dep.delay / 60
+                ) +
+                " min";
+        }
+
+        var warningText = "";
+
+        if(dep.warning){
+
+            warningText =
+                '<div class="warning">⚠ ' +
+                dep.warning +
+                '</div>';
+        }
+
+        html +=
+
+        '<div class="departure">' +
+
+            '<div class="line ' +
+            css +
+            '">' +
+            dep.line +
+            '</div>' +
+
+            '<div class="info">' +
+
+                '<div class="destination">' +
+                dep.destination +
+                '</div>' +
+
+                '<div class="stop">' +
+                dep.stop +
+                '</div>' +
+
+                '<div class="delay">' +
+                delayText +
+                '</div>' +
+
+                warningText +
+
+            '</div>' +
+
+            '<div class="time">' +
+            timeText +
+            '</div>' +
+
+        '</div>';
+    }
+
+    document.getElementById(
+        "departures"
+    ).innerHTML = html;
+}
+
+updateClock();
+setInterval(updateClock,1000);
+
+loadDepartures();
+setInterval(loadDepartures,30000);
+
+</script>
+
+</body>
+</html>
