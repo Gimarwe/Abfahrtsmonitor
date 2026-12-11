@@ -82,12 +82,6 @@ html,body{
     margin-top:2px;
 }
 
-.delay{
-    color:#FFD700;
-    font-size:11px;
-    margin-top:2px;
-}
-
 .warning{
     color:#FFD700;
     font-size:10px;
@@ -95,11 +89,15 @@ html,body{
 }
 
 .time{
-    width:60px;
+    width:58px;
     text-align:right;
     color:#00FF88;
     font-size:28px;
     font-weight:bold;
+}
+
+.unit{
+    font-size:11px;
 }
 
 .error{
@@ -117,7 +115,7 @@ html,body{
     <div id="clock" class="clock"></div>
 
     <div class="subtitle">
-        Schönower Park · Machnower Str./Berlepschstr. · S Zehlendorf
+        Machnower Str./Berlepschstr. · Schrockstr. · S Zehlendorf
     </div>
 </div>
 
@@ -128,18 +126,21 @@ html,body{
 const STOPS = [
 
     {
-        id:"900049205",
-        name:"Schönower Park"
+        id:"900049251",
+        name:"Machnower Str./Berlepschstr.",
+        //lines:["115"]
     },
 
     {
-        id:"900049251",
-        name:"Machnower Str./Berlepschstr."
+        id:"900049252",
+        name:"Schrockstr.",
+        //lines:["101"]
     },
 
     {
         id:"900049201",
-        name:"S Zehlendorf"
+        name:"S Zehlendorf",
+        //lines:["S1", "X10", "285"]
     }
 
 ];
@@ -171,7 +172,7 @@ async function loadDepartures(){
             var url =
                 "https://v6.vbb.transport.rest/stops/"
                 + stop.id +
-                "/departures?results=12";
+                "/departures?results=40";
 
             var response = await fetch(url);
 
@@ -184,6 +185,17 @@ async function loadDepartures(){
             }
 
             data.departures.forEach(function(dep){
+
+                var lineName =
+                    dep.line &&
+                    dep.line.name
+                    ? dep.line.name
+                    : "";
+
+                // Nur erlaubte Linien für die jeweilige Haltestelle übernehmen
+                if(stop.lines.indexOf(lineName) === -1){
+                    return;
+                }
 
                 var warning = "";
 
@@ -203,15 +215,14 @@ async function loadDepartures(){
 
                 }
 
+                // Hier wird jetzt konsequent plannedWhen (Fahrplanzeit) genutzt
+                var scheduledTime = dep.plannedWhen || dep.when;
+
                 departures.push({
 
                     stop: stop.name,
 
-                    line:
-                        dep.line &&
-                        dep.line.name
-                        ? dep.line.name
-                        : "",
+                    line: lineName,
 
                     product:
                         dep.line &&
@@ -225,14 +236,9 @@ async function loadDepartures(){
                         : "",
 
                     when:
-                        dep.when
-                        ? new Date(dep.when)
+                        scheduledTime
+                        ? new Date(scheduledTime)
                         : new Date(),
-
-                    delay:
-                        dep.delay
-                        ? dep.delay
-                        : 0,
 
                     warning:
                         warning
@@ -242,15 +248,48 @@ async function loadDepartures(){
 
         }
 
+        // 1. Zuerst chronologisch nach Fahrplan sortieren
         departures.sort(function(a,b){
-
             return a.when - b.when;
-
         });
 
-        renderDepartures(
-            departures.slice(0,10)
-        );
+        var now = new Date();
+        var seenLineDirections = {};
+        var primaryDepartures = [];
+        var backupDepartures = [];
+
+        // 2. Abfahrten unter 3 Min. herausfiltern & jeweils erste Fahrt pro Linie+Richtung sammeln
+        for(var j=0; j<departures.length; j++){
+            var dep = departures[j];
+            var minutes = Math.round((dep.when - now) / 60000);
+
+            if(minutes < 3){
+                continue;
+            }
+
+            var key = dep.line + "|" + dep.destination;
+
+            if(!seenLineDirections[key]){
+                seenLineDirections[key] = true;
+                primaryDepartures.push(dep);
+            } else {
+                backupDepartures.push(dep);
+            }
+        }
+
+        // 3. Auf exakt 9 Zeilen auffüllen, falls es weniger als 9 eindeutige Richtungen gibt
+        var selectedDepartures = primaryDepartures.concat(backupDepartures).slice(0, 9);
+
+        // 4. Diese 9 Zeilen nach Liniennamen sortieren (und bei gleicher Linie nach Fahrplanzeit)
+        selectedDepartures.sort(function(a,b){
+            var lineCompare = a.line.localeCompare(b.line, "de", { numeric: true });
+            if (lineCompare !== 0) {
+                return lineCompare;
+            }
+            return a.when - b.when;
+        });
+
+        renderDepartures(selectedDepartures);
 
     }
 
@@ -282,26 +321,12 @@ function renderDepartures(items){
         }
 
         var timeText =
-            minutes === 0
-            ? "sofort"
-            : minutes + "m";
+            minutes + '<span class="unit">m</span>';
 
         var css =
             dep.product === "suburban"
             ? "sbahn"
             : "bus";
-
-        var delayText = "";
-
-        if(dep.delay > 0){
-
-            delayText =
-                "+" +
-                Math.round(
-                    dep.delay / 60
-                ) +
-                " min";
-        }
 
         var warningText = "";
 
@@ -331,10 +356,6 @@ function renderDepartures(items){
 
                 '<div class="stop">' +
                 dep.stop +
-                '</div>' +
-
-                '<div class="delay">' +
-                delayText +
                 '</div>' +
 
                 warningText +
